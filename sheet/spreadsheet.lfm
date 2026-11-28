@@ -1,0 +1,1977 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<form formType="sheetTemplate" dataType="br.com.firecast.spreadsheet_sheet" title="Planilha (Excel / CSV)" name="frmSpreadsheetSheet" theme="dark" align="client">
+    <script>
+        <![CDATA[
+        require("dialogs.lua");
+        require("utils.lua");
+        require("system.lua");
+        require("ndb.lua");
+        require("firecast.lua");
+
+        local ROW_HEIGHT = 24;
+        local ROW_HEADER_WIDTH = 46;
+        local AUTO_MAX_ROWS = 55;
+        local AUTO_MAX_COLS = 20;
+        local HARD_MAX_ROWS = 150;
+        local HARD_MAX_COLS = 36;
+
+        local THEMES = {
+            dark = {
+                rootBg       = "#18191B",
+                barBg        = "#202124",
+                barBorder    = "#303134",
+                popupBg      = "#25262A",
+                popupBorder  = "#3C4043",
+                btnBg        = "#2B2D31",
+                btnHover     = "#383A40",
+                btnBorder    = "#3C3F44",
+                btnGhostHover= "#32353B",
+                btnText      = "#E8EAED",
+                btnAccentBg  = "#1A73E8",
+                btnAccentHov = "#2B7DE9",
+                btnAccentTxt = "#FFFFFF",
+                inputBg      = "#141517",
+                inputBorder  = "#3C4043",
+                sepColor     = "#3C4043",
+                headerBg     = "#28292C",
+                headerSelBg  = "#1F354D",
+                headerBorder = "#3C4043",
+                headerText   = "#BDC1C6",
+                headerSelTxt = "#8AB4F8",
+                cellBgEven   = "#1B1C1E",
+                cellBgOdd    = "#1F2023",
+                cellBorder   = "#2D2E32",
+                cellText     = "#E8EAED",
+                selAnchorBg  = "#1B2D40",
+                selRangeBg   = "#172536",
+                selBorder    = "#4DA6FF",
+                selRangeBdr  = "#3B78B8",
+                mutedText    = "#9AA0A6",
+                accentText   = "#8AB4F8",
+                inlineBg     = "#121315",
+                inlineText   = "#FFFFFF"
+            },
+            light = {
+                rootBg       = "#F1F3F4",
+                barBg        = "#FFFFFF",
+                barBorder    = "#DADCE0",
+                popupBg      = "#FFFFFF",
+                popupBorder  = "#DADCE0",
+                btnBg        = "#F1F3F4",
+                btnHover     = "#E4E6E9",
+                btnBorder    = "#DADCE0",
+                btnGhostHover= "#E8EAED",
+                btnText      = "#202124",
+                btnAccentBg  = "#1A73E8",
+                btnAccentHov = "#1765CC",
+                btnAccentTxt = "#FFFFFF",
+                inputBg      = "#FFFFFF",
+                inputBorder  = "#DADCE0",
+                sepColor     = "#DADCE0",
+                headerBg     = "#F8F9FA",
+                headerSelBg  = "#D2E3FC",
+                headerBorder = "#DADCE0",
+                headerText   = "#5F6368",
+                headerSelTxt = "#1967D2",
+                cellBgEven   = "#FFFFFF",
+                cellBgOdd    = "#FAFAFB",
+                cellBorder   = "#E0E2E6",
+                cellText     = "#202124",
+                selAnchorBg  = "#E8F0FE",
+                selRangeBg   = "#EDF4FF",
+                selBorder    = "#1A73E8",
+                selRangeBdr  = "#8AB4F8",
+                mutedText    = "#5F6368",
+                accentText   = "#1967D2",
+                inlineBg     = "#FFFFFF",
+                inlineText   = "#202124"
+            }
+        };
+
+        local BG_SWATCHES = {
+            { name = "Padrao",   hex = nil },
+            { name = "Azul",     hex = "#1E3A5F" },
+            { name = "Azul Cl.", hex = "#D2E3FC" },
+            { name = "Verde",    hex = "#1E4620" },
+            { name = "Verde Cl.",hex = "#CEEAD6" },
+            { name = "Amarelo",  hex = "#4D3D00" },
+            { name = "Amare Cl.",hex = "#FEF7E0" },
+            { name = "Vermelho", hex = "#521E1E" },
+            { name = "Verm Cl.", hex = "#FAD2CF" },
+            { name = "Roxo",     hex = "#3A2252" }
+        };
+
+        local FG_SWATCHES = {
+            { name = "Padrao",   hex = nil },
+            { name = "Branco",   hex = "#FFFFFF" },
+            { name = "Preto",    hex = "#202124" },
+            { name = "Cinza",    hex = "#9AA0A6" },
+            { name = "Azul",     hex = "#4DA6FF" },
+            { name = "Verde",    hex = "#57BB8A" },
+            { name = "Amarelo",  hex = "#F6C343" },
+            { name = "Vermelho", hex = "#F4655D" }
+        };
+
+        local state = {
+            rowPageOffset = 0,
+            renderRows = 50,
+            renderCols = 16,
+            selRow = 1,
+            selCol = 1,
+            selEndRow = 1,
+            selEndCol = 1,
+            isSelectingRange = false,
+            isEditingInline = false,
+            inlineTarget = nil,
+            formulaTarget = nil,
+            isUpdatingUI = false,
+            isRefreshing = false,
+            appliedTheme = nil,
+            lastCanvasW = -1,
+            lastCanvasH = -1,
+            resizeTimerPending = false,
+            resizingCol = nil,
+            menuCol = 1,
+            observer = nil,
+            storageListener = nil,
+            lastKnownNdbRev = -1,
+            colLefts = {},
+            colWidths = {},
+            colHeaders = {},
+            rowHeaders = {},
+            cells = {},
+            tabControls = {},
+            flatButtons = {},
+            popupBoxes = {},
+            popupLabels = {},
+            pnlInlineBox = nil,
+            edtInline = nil
+        };
+
+        local function getThemeColors()
+            local name = sheet and SpreadsheetStorage.getTheme(sheet) or "dark";
+            return THEMES[name] or THEMES.dark, name;
+        end;
+
+        local function getNormRange()
+            local r1 = math.min(state.selRow, state.selEndRow);
+            local r2 = math.max(state.selRow, state.selEndRow);
+            local c1 = math.min(state.selCol, state.selEndCol);
+            local c2 = math.max(state.selCol, state.selEndCol);
+            return r1, c1, r2, c2;
+        end;
+
+        local function getRawCell(r, c, tabName)
+            return SpreadsheetStorage.getCell(sheet, r, c, tabName);
+        end;
+
+        local function getEvalCell(r, c, evalCache)
+            local raw = getRawCell(r, c);
+            if raw:sub(1, 1) == "=" then
+                return SpreadsheetFormula.evaluate(raw, getRawCell, nil, evalCache, "!" .. r .. "," .. c);
+            end;
+            return raw;
+        end;
+
+        local function isNumericString(s)
+            if type(s) ~= "string" or s == "" then return false; end;
+            return tonumber((s:gsub(",", "."))) ~= nil;
+        end;
+
+        local function setStatus(msg)
+            if self.lblStatus ~= nil then
+                self.lblStatus.text = msg;
+            end;
+        end;
+
+        local function showNiceAlert(title, msg)
+            if self.popAlert ~= nil and self.lblAlertTitle ~= nil and self.lblAlertMsg ~= nil then
+                self.lblAlertTitle.text = title or "Aviso";
+                self.lblAlertMsg.text = msg or "";
+                self.popAlert:show("center", self);
+            else
+                showMessage(msg or "");
+            end;
+        end;
+
+        local function makeFlatBtn(parent, opts)
+            local bg = GUI.newRectangle();
+            bg.parent = parent;
+            bg.align = opts.align or "none";
+            if opts.left then bg.left = opts.left; end;
+            if opts.top then bg.top = opts.top; end;
+            if opts.width then bg.width = opts.width; end;
+            if opts.height then bg.height = opts.height; end;
+            if opts.margins then bg.margins = opts.margins; end;
+            bg.xradius = 4;
+            bg.yradius = 4;
+            bg.strokeSize = (opts.variant == "ghost") and 0 or 1;
+            bg.hitTest = true;
+            bg.cursor = "handPoint";
+
+            local lbl = GUI.newLabel();
+            lbl.parent = bg;
+            lbl.align = "client";
+            lbl.horzTextAlign = opts.horzAlign or "center";
+            lbl.vertTextAlign = "center";
+            lbl.fontSize = opts.fontSize or 12;
+            if opts.bold then lbl.fontStyle = {"bold"}; end;
+            if opts.padding then lbl.padding = opts.padding; end;
+            lbl.text = opts.text or "";
+            lbl.hitTest = false;
+            if opts.hint then bg.hint = opts.hint; end;
+
+            local entry = { bg = bg, lbl = lbl, variant = opts.variant or "solid", hovered = false };
+            table.insert(state.flatButtons, entry);
+
+            bg.onMouseEnter = function()
+                entry.hovered = true;
+                local th = getThemeColors();
+                if entry.variant == "accent" then
+                    bg.color = th.btnAccentHov;
+                elseif entry.variant == "ghost" then
+                    bg.color = th.btnGhostHover;
+                else
+                    bg.color = th.btnHover;
+                end;
+            end;
+
+            bg.onMouseLeave = function()
+                entry.hovered = false;
+                local th = getThemeColors();
+                if entry.variant == "accent" then
+                    bg.color = th.btnAccentBg;
+                elseif entry.variant == "ghost" then
+                    bg.color = "#00000000";
+                else
+                    bg.color = th.btnBg;
+                end;
+            end;
+
+            if opts.onClick then
+                bg.onClick = function() opts.onClick(bg); end;
+            end;
+
+            return bg, lbl;
+        end;
+
+        local function setIf(obj, cache, prop, val)
+            if cache[prop] ~= val then
+                cache[prop] = val;
+                obj[prop] = val;
+            end;
+        end;
+
+        local function applyThemeChrome(force)
+            local th, tName = getThemeColors();
+            if not force and state.appliedTheme == tName then return; end;
+            state.appliedTheme = tName;
+
+            -- Atualiza o tema nativo do Form (faz o scrollBox nativo acompanhar Claro/Escuro!)
+            if self.theme ~= tName then
+                self.theme = tName;
+            end;
+
+            if self.pnlRootBg ~= nil then self.pnlRootBg.color = th.rootBg; end;
+
+            local bars = { self.pnlMenuBarBg, self.pnlToolbarBg, self.pnlFormulaBg, self.pnlTabsBg };
+            for _, b in ipairs(bars) do
+                if b ~= nil then
+                    b.color = th.barBg;
+                    b.strokeColor = th.barBorder;
+                end;
+            end;
+
+            for _, box in ipairs(state.popupBoxes) do
+                box.color = th.popupBg;
+                box.strokeColor = th.popupBorder;
+            end;
+
+            for _, lbl in ipairs(state.popupLabels) do
+                lbl.fontColor = th.btnText;
+            end;
+
+            local inputBoxes = { self.pnlCellAddrBox, self.pnlFormulaInputBox, self.pnlCfgRowsBox, self.pnlCfgColsBox };
+            for _, ib in ipairs(inputBoxes) do
+                if ib ~= nil then
+                    ib.color = th.inputBg;
+                    ib.strokeColor = th.inputBorder;
+                end;
+            end;
+
+            local seps = { self.sep1, self.sep2, self.sep3 };
+            for _, sp in ipairs(seps) do
+                if sp ~= nil then sp.color = th.sepColor; end;
+            end;
+
+            for _, entry in ipairs(state.flatButtons) do
+                if entry.variant == "accent" then
+                    entry.bg.color = entry.hovered and th.btnAccentHov or th.btnAccentBg;
+                    entry.bg.strokeColor = th.btnAccentBg;
+                    entry.lbl.fontColor = th.btnAccentTxt;
+                elseif entry.variant == "ghost" then
+                    entry.bg.color = entry.hovered and th.btnGhostHover or "#00000000";
+                    entry.lbl.fontColor = th.btnText;
+                else
+                    entry.bg.color = entry.hovered and th.btnHover or th.btnBg;
+                    entry.bg.strokeColor = th.btnBorder;
+                    entry.lbl.fontColor = th.btnText;
+                end;
+            end;
+
+            if self.edtCellAddr ~= nil then self.edtCellAddr.fontColor = th.accentText; end;
+            if self.edtFormulaBar ~= nil then self.edtFormulaBar.fontColor = th.cellText; end;
+            if self.edtCfgRows ~= nil then self.edtCfgRows.fontColor = th.cellText; end;
+            if self.edtCfgCols ~= nil then self.edtCfgCols.fontColor = th.cellText; end;
+            if self.lblFx ~= nil then self.lblFx.fontColor = th.mutedText; end;
+            if self.lblStatus ~= nil then self.lblStatus.fontColor = th.mutedText; end;
+            if self.lblPageInfo ~= nil then self.lblPageInfo.fontColor = th.mutedText; end;
+            if self.lblRangeStats ~= nil then self.lblRangeStats.fontColor = th.accentText; end;
+            if state.lblThemeToggle ~= nil then
+                state.lblThemeToggle.text = (tName == "dark") and "Claro" or "Escuro";
+            end;
+            if state.pnlInlineBox ~= nil then
+                state.pnlInlineBox.color = th.inlineBg;
+                state.pnlInlineBox.strokeColor = th.selBorder;
+            end;
+            if state.edtInline ~= nil then
+                state.edtInline.fontColor = th.inlineText;
+            end;
+        end;
+
+        local function updateSyncBadge()
+            if self.lblSyncState == nil or sheet == nil then return; end;
+            if SpreadsheetStorage.isDirty(sheet) then
+                self.lblSyncState.text = "● Local (VHD)";
+                self.lblSyncState.fontColor = "#E67C22";
+            else
+                local rev = tonumber(sheet.rev) or 0;
+                self.lblSyncState.text = "✓ Nuvem (rev " .. tostring(rev) .. ")";
+                self.lblSyncState.fontColor = "#34A853";
+            end;
+        end;
+
+        local function updateRangeStats(evalCache)
+            if self.lblRangeStats == nil or sheet == nil then return; end;
+            local r1, c1, r2, c2 = getNormRange();
+            if r1 == r2 and c1 == c2 then
+                self.lblRangeStats.text = "";
+                return;
+            end;
+
+            local sum, count = 0, 0;
+            if (r2 - r1 + 1) * (c2 - c1 + 1) <= 500 then
+                for r = r1, r2 do
+                    for c = c1, c2 do
+                        local val = getEvalCell(r, c, evalCache);
+                        local n = tonumber((tostring(val):gsub(",", ".")));
+                        if n ~= nil then
+                            sum = sum + n;
+                            count = count + 1;
+                        end;
+                    end;
+                end;
+            end;
+
+            if count > 0 then
+                local avg = sum / count;
+                self.lblRangeStats.text = string.format("Soma: %.2f | Media: %.2f | Cont: %d", sum, avg, count);
+                self.lblRangeStats.text = self.lblRangeStats.text:gsub("%.00 ", " "):gsub("%.00$", "");
+            else
+                self.lblRangeStats.text = string.format("Sel: %dx%d", r2 - r1 + 1, c2 - c1 + 1);
+            end;
+        end;
+
+        local function updateFormulaBar(evalCache)
+            if state.isUpdatingUI then return; end;
+            state.isUpdatingUI = true;
+
+            local r1, c1, r2, c2 = getNormRange();
+            local addr1 = SpreadsheetFormula.colIndexToName(c1) .. tostring(r1);
+            if r1 ~= r2 or c1 ~= c2 then
+                self.edtCellAddr.text = addr1 .. ":" .. SpreadsheetFormula.colIndexToName(c2) .. tostring(r2);
+            else
+                self.edtCellAddr.text = addr1;
+            end;
+
+            self.edtFormulaBar.text = getRawCell(state.selRow, state.selCol);
+
+            local maxR, _ = SpreadsheetStorage.getDimensions(sheet);
+            local visStart = state.rowPageOffset + 1;
+            local visEnd = state.rowPageOffset + state.renderRows;
+            self.lblPageInfo.text = string.format("L %d-%d (%d) | C %d", visStart, visEnd, math.max(maxR, visEnd), state.renderCols);
+
+            updateSyncBadge();
+            updateRangeStats(evalCache);
+            state.isUpdatingUI = false;
+        end;
+
+        local function refreshTabsBar()
+            if sheet == nil or self.pnlTabs == nil then return; end;
+            local tabs, activeIdx = SpreadsheetStorage.getTabs(sheet);
+            local th = getThemeColors();
+
+            for i = 1, #tabs do
+                local ctrl = state.tabControls[i];
+                if ctrl == nil then
+                    local bg = GUI.newRectangle();
+                    bg.parent = self.pnlTabs;
+                    bg.height = 24;
+                    bg.width = 98;
+                    bg.xradius = 4;
+                    bg.yradius = 4;
+                    bg.strokeSize = 1;
+                    bg.margins = { right = 4 };
+                    bg.hitTest = true;
+                    bg.cursor = "handPoint";
+
+                    local lbl = GUI.newLabel();
+                    lbl.parent = bg;
+                    lbl.align = "client";
+                    lbl.horzTextAlign = "center";
+                    lbl.vertTextAlign = "center";
+                    lbl.fontSize = 11;
+                    lbl.hitTest = false;
+
+                    local tabIndex = i;
+                    bg.onClick = function()
+                        SpreadsheetStorage.setActiveTab(sheet, tabIndex, self);
+                        state.rowPageOffset = 0;
+                        state.selRow, state.selCol = 1, 1;
+                        state.selEndRow, state.selEndCol = 1, 1;
+                        ensureGridPool();
+                        refreshGrid();
+                    end;
+
+                    ctrl = { bg = bg, lbl = lbl };
+                    state.tabControls[i] = ctrl;
+                end;
+
+                local isActive = (i == activeIdx);
+                ctrl.bg.visible = true;
+                ctrl.bg.color = isActive and th.headerSelBg or th.btnBg;
+                ctrl.bg.strokeColor = isActive and th.selBorder or th.btnBorder;
+                ctrl.lbl.fontColor = isActive and th.headerSelTxt or th.mutedText;
+                ctrl.lbl.fontStyle = isActive and {"bold"} or {};
+                ctrl.lbl.text = tabs[i].name or ("Planilha" .. i);
+            end;
+
+            for i = #tabs + 1, #state.tabControls do
+                state.tabControls[i].bg.visible = false;
+            end;
+        end;
+
+        local function computeColumnLayout()
+            local x = ROW_HEADER_WIDTH;
+            for vc = 1, state.renderCols do
+                local w = SpreadsheetStorage.getColWidth(sheet, vc);
+                state.colLefts[vc] = x;
+                state.colWidths[vc] = w;
+                x = x + w;
+            end;
+            return x;
+        end;
+
+        function refreshGrid()
+            if sheet == nil or self.pnlGridCanvas == nil or state.isRefreshing then return; end;
+            state.isRefreshing = true;
+            state.isUpdatingUI = true;
+            applyThemeChrome(false);
+
+            local th = getThemeColors();
+            local totalWidth = computeColumnLayout();
+            local totalHeight = ROW_HEIGHT + (state.renderRows * ROW_HEIGHT);
+            local cw = totalWidth + 16;
+            local ch = totalHeight + 16;
+            if state.lastCanvasW ~= cw then state.lastCanvasW = cw; self.pnlGridCanvas.width = cw; end;
+            if state.lastCanvasH ~= ch then state.lastCanvasH = ch; self.pnlGridCanvas.height = ch; end;
+
+            if state.cornerBg ~= nil then
+                state.cornerCache = state.cornerCache or {};
+                setIf(state.cornerBg, state.cornerCache, "color", th.headerBg);
+                setIf(state.cornerBg, state.cornerCache, "strokeColor", th.headerBorder);
+            end;
+
+            local evalCache = {};
+            local sr1, sc1, sr2, sc2 = getNormRange();
+
+            local anchorMerge = SpreadsheetStorage.getMergeAt(sheet, state.selRow, state.selCol);
+            local hdrR1, hdrC1, hdrR2, hdrC2 = sr1, sc1, sr2, sc2;
+            if anchorMerge ~= nil and sr1 == sr2 and sc1 == sc2 then
+                hdrR1, hdrC1, hdrR2, hdrC2 = anchorMerge.r1, anchorMerge.c1, anchorMerge.r2, anchorMerge.c2;
+            end;
+
+            for vc = 1, state.renderCols do
+                local colHeader = state.colHeaders[vc];
+                if colHeader ~= nil then
+                    colHeader.cache = colHeader.cache or {};
+                    local hc = colHeader.cache;
+                    local isSelCol = (vc >= hdrC1 and vc <= hdrC2);
+                    setIf(colHeader.bg, hc, "visible", true);
+                    setIf(colHeader.bg, hc, "left", state.colLefts[vc]);
+                    setIf(colHeader.bg, hc, "width", state.colWidths[vc]);
+                    setIf(colHeader.bg, hc, "strokeColor", th.headerBorder);
+                    setIf(colHeader.bg, hc, "color", isSelCol and th.headerSelBg or th.headerBg);
+                    setIf(colHeader.lbl, hc, "text", SpreadsheetFormula.colIndexToName(vc));
+                    setIf(colHeader.lbl, hc, "fontColor", isSelCol and th.headerSelTxt or th.headerText);
+                    if colHeader.grip ~= nil then
+                        setIf(colHeader.grip, hc, "gripLeft", state.colWidths[vc] - 6);
+                        if hc._appliedGripLeft ~= hc.gripLeft then
+                            hc._appliedGripLeft = hc.gripLeft;
+                            colHeader.grip.left = hc.gripLeft;
+                        end;
+                    end;
+                end;
+            end;
+            for vc = state.renderCols + 1, #state.colHeaders do
+                state.colHeaders[vc].cache = state.colHeaders[vc].cache or {};
+                setIf(state.colHeaders[vc].bg, state.colHeaders[vc].cache, "visible", false);
+            end;
+
+            for vr = 1, state.renderRows do
+                local rowHeader = state.rowHeaders[vr];
+                if rowHeader ~= nil then
+                    rowHeader.cache = rowHeader.cache or {};
+                    local rc = rowHeader.cache;
+                    local r = state.rowPageOffset + vr;
+                    local isSelRow = (r >= hdrR1 and r <= hdrR2);
+                    setIf(rowHeader.bg, rc, "visible", true);
+                    setIf(rowHeader.bg, rc, "strokeColor", th.headerBorder);
+                    setIf(rowHeader.bg, rc, "color", isSelRow and th.headerSelBg or th.headerBg);
+                    setIf(rowHeader.lbl, rc, "text", tostring(r));
+                    setIf(rowHeader.lbl, rc, "fontColor", isSelRow and th.headerSelTxt or th.headerText);
+
+                    for vc = 1, state.renderCols do
+                        local cell = state.cells[vr] and state.cells[vr][vc];
+                        if cell ~= nil then
+                            cell.cache = cell.cache or {};
+                            local cc = cell.cache;
+                            local merge = SpreadsheetStorage.getMergeAt(sheet, r, vc);
+                            if merge ~= nil and (merge.r1 ~= r or merge.c1 ~= vc) then
+                                setIf(cell.bg, cc, "visible", false);
+                            else
+                                local isAnchor = (r == state.selRow and vc == state.selCol);
+                                local inRange = (r >= sr1 and r <= sr2 and vc >= sc1 and vc <= sc2);
+                                local fmt = SpreadsheetStorage.getCellFormat(sheet, r, vc);
+                                setIf(cell.bg, cc, "visible", true);
+                                setIf(cell.bg, cc, "left", state.colLefts[vc]);
+
+                                local targetW, targetH;
+                                if merge ~= nil then
+                                    local mw = 0;
+                                    for mc = merge.c1, math.min(merge.c2, state.renderCols) do
+                                        mw = mw + (state.colWidths[mc] or 104);
+                                    end;
+                                    targetW = mw;
+                                    targetH = (math.min(merge.r2, state.rowPageOffset + state.renderRows) - merge.r1 + 1) * ROW_HEIGHT;
+                                else
+                                    targetW = state.colWidths[vc];
+                                    targetH = ROW_HEIGHT;
+                                end;
+                                setIf(cell.bg, cc, "width", targetW);
+                                setIf(cell.bg, cc, "height", targetH);
+
+                                local defaultBg = (vr % 2 == 0) and th.cellBgEven or th.cellBgOdd;
+                                local cellBg = (fmt and fmt.bg) or defaultBg;
+
+                                if isAnchor then
+                                    setIf(cell.bg, cc, "color", (fmt and fmt.bg) or th.selAnchorBg);
+                                    setIf(cell.bg, cc, "strokeColor", th.selBorder);
+                                    setIf(cell.bg, cc, "strokeSize", 2);
+                                elseif inRange then
+                                    setIf(cell.bg, cc, "color", (fmt and fmt.bg) or th.selRangeBg);
+                                    setIf(cell.bg, cc, "strokeColor", th.selRangeBdr);
+                                    setIf(cell.bg, cc, "strokeSize", 1);
+                                else
+                                    setIf(cell.bg, cc, "color", cellBg);
+                                    setIf(cell.bg, cc, "strokeColor", th.cellBorder);
+                                    setIf(cell.bg, cc, "strokeSize", 1);
+                                end;
+
+                                local displayVal = getEvalCell(r, vc, evalCache);
+                                setIf(cell.lbl, cc, "text", displayVal);
+
+                                local wantBold = (fmt and fmt.bold) == true;
+                                if cc.wantBold ~= wantBold then
+                                    cc.wantBold = wantBold;
+                                    cell.lbl.fontStyle = wantBold and {"bold"} or {};
+                                end;
+
+                                local fgColor = (fmt and fmt.fg) or th.cellText;
+                                local wantColor, wantAlign;
+                                if displayVal == "#ERRO!" or displayVal == "#CICLO!" or displayVal == "#LIMITE!" then
+                                    wantColor = "#E53935";
+                                    wantAlign = "center";
+                                elseif fmt and fmt.align then
+                                    wantColor = fgColor;
+                                    wantAlign = fmt.align;
+                                elseif isNumericString(displayVal) then
+                                    wantColor = fgColor;
+                                    wantAlign = "trailing";
+                                else
+                                    wantColor = fgColor;
+                                    wantAlign = "leading";
+                                end;
+                                setIf(cell.lbl, cc, "fontColor", wantColor);
+                                setIf(cell.lbl, cc, "horzTextAlign", wantAlign);
+                            end;
+                        end;
+                    end;
+
+                    if state.cells[vr] ~= nil then
+                        for vc = state.renderCols + 1, #state.cells[vr] do
+                            local c2 = state.cells[vr][vc];
+                            c2.cache = c2.cache or {};
+                            setIf(c2.bg, c2.cache, "visible", false);
+                        end;
+                    end;
+                end;
+            end;
+
+            for vr = state.renderRows + 1, #state.rowHeaders do
+                state.rowHeaders[vr].cache = state.rowHeaders[vr].cache or {};
+                setIf(state.rowHeaders[vr].bg, state.rowHeaders[vr].cache, "visible", false);
+                if state.cells[vr] ~= nil then
+                    for vc = 1, #state.cells[vr] do
+                        local c2 = state.cells[vr][vc];
+                        c2.cache = c2.cache or {};
+                        setIf(c2.bg, c2.cache, "visible", false);
+                    end;
+                end;
+            end;
+
+            state.isUpdatingUI = false;
+            state.isRefreshing = false;
+            updateFormulaBar(evalCache);
+            refreshTabsBar();
+        end;
+
+        local function commitCellEdit(r, c, newText)
+            if sheet == nil then return; end;
+            local oldRaw = getRawCell(r, c);
+            if oldRaw ~= newText then
+                SpreadsheetStorage.setCell(sheet, r, c, newText, self);
+            end;
+            refreshGrid();
+        end;
+
+        local function focusKeySink()
+            if self.edtKeySink ~= nil then
+                state.isUpdatingUI = true;
+                self.edtKeySink.text = "";
+                state.isUpdatingUI = false;
+                self.edtKeySink:setFocus();
+            end;
+        end;
+
+        local function closeInlineEditor(saveChanges, keepKeyFocus)
+            if not state.isEditingInline or state.pnlInlineBox == nil then return; end;
+            local target = state.inlineTarget;
+            local text = state.edtInline.text;
+
+            state.isEditingInline = false;
+            state.inlineTarget = nil;
+            state.pnlInlineBox.visible = false;
+
+            if saveChanges and target ~= nil then
+                commitCellEdit(target.r, target.c, text);
+            else
+                refreshGrid();
+            end;
+
+            if keepKeyFocus then
+                focusKeySink();
+            end;
+        end;
+
+        local function calcDesiredRenderSize()
+            local customR, customC = SpreadsheetStorage.getRenderPrefs(sheet);
+            local maxR, maxC = SpreadsheetStorage.getDimensions(sheet);
+
+            local autoR, autoC = 45, 16;
+            if self.sbMain ~= nil and self.sbMain.height > 100 and self.sbMain.width > 200 then
+                autoR = math.min(AUTO_MAX_ROWS, math.max(30, math.floor(self.sbMain.height / ROW_HEIGHT) + 12));
+                autoC = math.min(AUTO_MAX_COLS, math.max(12, math.floor(self.sbMain.width / 104) + 5));
+            end;
+
+            local targetR = customR or math.max(autoR, math.min(AUTO_MAX_ROWS, maxR - state.rowPageOffset));
+            local targetC = customC or math.max(autoC, math.min(AUTO_MAX_COLS, maxC));
+
+            state.renderRows = math.max(20, math.min(HARD_MAX_ROWS, targetR));
+            state.renderCols = math.max(8, math.min(HARD_MAX_COLS, targetC));
+        end;
+
+        function ensureGridPool()
+            local container = self.pnlGridCanvas;
+            if container == nil or sheet == nil then return; end;
+
+            calcDesiredRenderSize();
+            computeColumnLayout();
+            local createdNew = false;
+
+            if state.cornerBg == nil then
+                local corner = GUI.newRectangle();
+                corner.parent = container;
+                corner.left = 0; corner.top = 0;
+                corner.width = ROW_HEADER_WIDTH; corner.height = ROW_HEIGHT;
+                corner.strokeSize = 1;
+                corner.hitTest = true;
+                corner.onClick = function()
+                    state.selRow, state.selCol = 1, 1;
+                    state.selEndRow, state.selEndCol = state.renderRows, state.renderCols;
+                    refreshGrid();
+                    focusKeySink();
+                end;
+                state.cornerBg = corner;
+            end;
+
+            for vc = 1, state.renderCols do
+                if state.colHeaders[vc] == nil then
+                    local bg = GUI.newRectangle();
+                    bg.parent = container;
+                    bg.left = state.colLefts[vc];
+                    bg.top = 0;
+                    bg.width = state.colWidths[vc];
+                    bg.height = ROW_HEIGHT;
+                    bg.strokeSize = 1;
+                    bg.hitTest = true;
+
+                    local lbl = GUI.newLabel();
+                    lbl.parent = bg;
+                    lbl.align = "client";
+                    lbl.horzTextAlign = "center";
+                    lbl.vertTextAlign = "center";
+                    lbl.fontStyle = {"bold"};
+                    lbl.fontSize = 12;
+                    lbl.hitTest = false;
+
+                    local grip = GUI.newRectangle();
+                    grip.parent = bg;
+                    grip.left = state.colWidths[vc] - 6;
+                    grip.top = 0;
+                    grip.width = 6;
+                    grip.height = ROW_HEIGHT;
+                    grip.color = "#00000000";
+                    grip.strokeSize = 0;
+                    grip.hitTest = true;
+                    grip.cursor = "sizeWE";
+
+                    local colIdx = vc;
+                    grip.onMouseDown = function()
+                        state.resizingCol = colIdx;
+                        if self.pnlColResizeOverlay ~= nil then
+                            self.pnlColResizeOverlay.visible = true;
+                        end;
+                    end;
+
+                    bg.onClick = function()
+                        state.selRow, state.selCol = 1, colIdx;
+                        state.selEndRow, state.selEndCol = state.renderRows, colIdx;
+                        refreshGrid();
+                        focusKeySink();
+                    end;
+
+                    bg.onMenu = function()
+                        state.menuCol = colIdx;
+                        state.selCol = colIdx;
+                        if self.popColMenu ~= nil then
+                            self.popColMenu:show("bottom", bg);
+                        end;
+                    end;
+
+                    state.colHeaders[vc] = { bg = bg, lbl = lbl, grip = grip };
+                end;
+            end;
+
+            for vr = 1, state.renderRows do
+                local topPos = ROW_HEIGHT + (vr - 1) * ROW_HEIGHT;
+                if state.rowHeaders[vr] == nil then
+                    local rowBg = GUI.newRectangle();
+                    rowBg.parent = container;
+                    rowBg.left = 0;
+                    rowBg.top = topPos;
+                    rowBg.width = ROW_HEADER_WIDTH;
+                    rowBg.height = ROW_HEIGHT;
+                    rowBg.strokeSize = 1;
+                    rowBg.hitTest = true;
+
+                    local rowLbl = GUI.newLabel();
+                    rowLbl.parent = rowBg;
+                    rowLbl.align = "client";
+                    rowLbl.horzTextAlign = "center";
+                    rowLbl.vertTextAlign = "center";
+                    rowLbl.fontSize = 11;
+                    rowLbl.hitTest = false;
+
+                    local vRow = vr;
+                    rowBg.onClick = function()
+                        local r = state.rowPageOffset + vRow;
+                        state.selRow, state.selCol = r, 1;
+                        state.selEndRow, state.selEndCol = r, state.renderCols;
+                        refreshGrid();
+                        focusKeySink();
+                    end;
+
+                    state.rowHeaders[vr] = { bg = rowBg, lbl = rowLbl };
+                end;
+
+                if state.cells[vr] == nil then state.cells[vr] = {}; end;
+                for vc = 1, state.renderCols do
+                    if state.cells[vr][vc] == nil then
+                        local bg = GUI.newRectangle();
+                        bg.parent = container;
+                        bg.left = state.colLefts[vc];
+                        bg.top = topPos;
+                        bg.width = state.colWidths[vc];
+                        bg.height = ROW_HEIGHT;
+                        bg.hitTest = true;
+                        bg.cursor = "handPoint";
+
+                        local lbl = GUI.newLabel();
+                        lbl.parent = bg;
+                        lbl.align = "client";
+                        lbl.padding = { left = 5, right = 5, top = 1, bottom = 1 };
+                        lbl.vertTextAlign = "center";
+                        lbl.fontSize = 12;
+                        lbl.wordWrap = false;
+                        lbl.hitTest = false;
+
+                        local vRow, vCol = vr, vc;
+
+                        bg.onMouseDown = function()
+                            closeInlineEditor(true, false);
+                            local r = state.rowPageOffset + vRow;
+                            local shift = GUI.getShiftState();
+                            if shift.shiftKey then
+                                state.selEndRow = r;
+                                state.selEndCol = vCol;
+                            else
+                                state.selRow, state.selCol = r, vCol;
+                                state.selEndRow, state.selEndCol = r, vCol;
+                                state.isSelectingRange = true;
+                            end;
+                            refreshGrid();
+                        end;
+
+                        bg.onMouseEnter = function()
+                            if state.isSelectingRange then
+                                state.selEndRow = state.rowPageOffset + vRow;
+                                state.selEndCol = vCol;
+                                refreshGrid();
+                            end;
+                        end;
+
+                        bg.onMouseUp = function()
+                            state.isSelectingRange = false;
+                            focusKeySink();
+                        end;
+
+                        bg.onDblClick = function()
+                            state.isSelectingRange = false;
+                            openInlineEditor(state.rowPageOffset + vRow, vCol);
+                        end;
+
+                        bg.onMenu = function()
+                            state.isSelectingRange = false;
+                            local r = state.rowPageOffset + vRow;
+                            local r1, c1, r2, c2 = getNormRange();
+                            if not (r >= r1 and r <= r2 and vCol >= c1 and vCol <= c2) then
+                                state.selRow, state.selCol = r, vCol;
+                                state.selEndRow, state.selEndCol = r, vCol;
+                                refreshGrid();
+                            end;
+                            if self.popCellMenu ~= nil then
+                                self.popCellMenu:show("bottom", bg);
+                            end;
+                        end;
+
+                        state.cells[vr][vc] = { bg = bg, lbl = lbl };
+                        createdNew = true;
+                    end;
+                end;
+            end;
+
+            if state.pnlInlineBox == nil then
+                local box = GUI.newRectangle();
+                box.parent = container;
+                box.visible = false;
+                box.strokeSize = 2;
+
+                local edt = GUI.newEdit();
+                edt.parent = box;
+                edt.align = "client";
+                edt.fontSize = 12;
+                edt.transparent = true;
+
+                edt.onExit = function()
+                    closeInlineEditor(true, false);
+                end;
+
+                edt.onKeyDown = function(event)
+                    local target = state.inlineTarget;
+                    if target == nil then return; end;
+                    local r, c = target.r, target.c;
+                    local shift = GUI.getShiftState();
+
+                    if event.keyCode == 13 then
+                        closeInlineEditor(true, false);
+                        selectCell(r + 1, c, false, true);
+                    elseif event.keyCode == 9 then
+                        closeInlineEditor(true, false);
+                        if shift.shiftKey then
+                            selectCell(r, math.max(1, c - 1), false, true);
+                        else
+                            selectCell(r, c + 1, false, true);
+                        end;
+                    elseif event.keyCode == 27 then
+                        closeInlineEditor(false, true);
+                    elseif event.keyCode == 38 then
+                        closeInlineEditor(true, false);
+                        selectCell(r - 1, c, false, true);
+                    elseif event.keyCode == 40 then
+                        closeInlineEditor(true, false);
+                        selectCell(r + 1, c, false, true);
+                    end;
+                end;
+
+                state.pnlInlineBox = box;
+                state.edtInline = edt;
+            elseif createdNew then
+                state.pnlInlineBox.parent = nil;
+                state.pnlInlineBox.parent = container;
+            end;
+        end;
+
+        function selectCell(r, c, extendSelection, grabFocus)
+            closeInlineEditor(true, false);
+            r = math.max(1, r);
+            c = math.max(1, math.min(HARD_MAX_COLS, c));
+
+            local needRebuild = false;
+            if r <= state.rowPageOffset then
+                state.rowPageOffset = math.max(0, r - 1);
+                needRebuild = true;
+            elseif r > state.rowPageOffset + state.renderRows then
+                local maxR, maxC = SpreadsheetStorage.getDimensions(sheet);
+                if r > maxR then
+                    SpreadsheetStorage.setDimensions(sheet, r, math.max(maxC, c), self);
+                end;
+                if r - state.rowPageOffset > HARD_MAX_ROWS then
+                    state.rowPageOffset = r - HARD_MAX_ROWS;
+                end;
+                needRebuild = true;
+            end;
+
+            if c > state.renderCols then
+                local maxR, maxC = SpreadsheetStorage.getDimensions(sheet);
+                SpreadsheetStorage.setDimensions(sheet, math.max(maxR, r), c, self);
+                needRebuild = true;
+            end;
+
+            if extendSelection then
+                state.selEndRow = r;
+                state.selEndCol = c;
+            else
+                state.selRow, state.selCol = r, c;
+                state.selEndRow, state.selEndCol = r, c;
+            end;
+
+            if needRebuild then ensureGridPool(); end;
+            refreshGrid();
+
+            if grabFocus ~= false then
+                focusKeySink();
+            end;
+        end;
+
+        function openInlineEditor(r, c, initialOverride)
+            if state.pnlInlineBox == nil then return; end;
+            local merge = SpreadsheetStorage.getMergeAt(sheet, r, c);
+            if merge ~= nil then r, c = merge.r1, merge.c1; end;
+
+            local vr = r - state.rowPageOffset;
+            if vr < 1 or vr > state.renderRows or c < 1 or c > state.renderCols then return; end;
+
+            state.selRow, state.selCol = r, c;
+            state.selEndRow, state.selEndCol = r, c;
+            state.inlineTarget = { r = r, c = c };
+            state.isEditingInline = true;
+
+            local th = getThemeColors();
+            local box = state.pnlInlineBox;
+            box.left = state.colLefts[c];
+            box.top = ROW_HEIGHT + (vr - 1) * ROW_HEIGHT;
+            box.width = state.colWidths[c];
+            box.height = ROW_HEIGHT;
+            box.color = th.inlineBg;
+            box.strokeColor = th.selBorder;
+            box.visible = true;
+
+            state.edtInline.fontColor = th.inlineText;
+            state.edtInline.text = initialOverride or getRawCell(r, c);
+            state.edtInline:setFocus();
+            updateFormulaBar();
+        end;
+
+        local function flushActiveEdit()
+            if state.isEditingInline then
+                closeInlineEditor(true, false);
+            elseif state.formulaTarget ~= nil then
+                local ft = state.formulaTarget;
+                state.formulaTarget = nil;
+                commitCellEdit(ft.r, ft.c, self.edtFormulaBar.text);
+            end;
+        end;
+
+        local function toggleBoldRange()
+            if sheet == nil then return; end;
+            flushActiveEdit();
+            local r1, c1, r2, c2 = getNormRange();
+            local anchorFmt = SpreadsheetStorage.getCellFormat(sheet, r1, c1) or {};
+            local nextBold = not anchorFmt.bold;
+            SpreadsheetStorage.setFormatRange(sheet, r1, c1, r2, c2, function(cur)
+                return { bold = nextBold, bg = cur.bg, fg = cur.fg, align = cur.align };
+            end, self);
+            refreshGrid();
+        end;
+
+        local function setBgColorRange(hex)
+            if sheet == nil then return; end;
+            flushActiveEdit();
+            local r1, c1, r2, c2 = getNormRange();
+            SpreadsheetStorage.setFormatRange(sheet, r1, c1, r2, c2, function(cur)
+                return { bold = cur.bold, bg = hex, fg = cur.fg, align = cur.align };
+            end, self);
+            refreshGrid();
+        end;
+
+        local function setFgColorRange(hex)
+            if sheet == nil then return; end;
+            flushActiveEdit();
+            local r1, c1, r2, c2 = getNormRange();
+            SpreadsheetStorage.setFormatRange(sheet, r1, c1, r2, c2, function(cur)
+                return { bold = cur.bold, bg = cur.bg, fg = hex, align = cur.align };
+            end, self);
+            refreshGrid();
+        end;
+
+        local function setAlignRange(alignVal)
+            if sheet == nil then return; end;
+            flushActiveEdit();
+            local r1, c1, r2, c2 = getNormRange();
+            SpreadsheetStorage.setFormatRange(sheet, r1, c1, r2, c2, function(cur)
+                return { bold = cur.bold, bg = cur.bg, fg = cur.fg, align = alignVal };
+            end, self);
+            refreshGrid();
+        end;
+
+        local function actionToggleTheme()
+            if sheet == nil then return; end;
+            local _, curName = getThemeColors();
+            local nextName = (curName == "dark") and "light" or "dark";
+            SpreadsheetStorage.setTheme(sheet, nextName, self);
+            refreshGrid();
+            setStatus("Tema: " .. (nextName == "dark" and "Escuro" or "Claro"));
+        end;
+
+        local function buildSwatchesOnce()
+            if state.swatchesBuilt then return; end;
+            state.swatchesBuilt = true;
+
+            if self.pnlBgSwatches ~= nil then
+                for i = 1, #BG_SWATCHES do
+                    local sw = BG_SWATCHES[i];
+                    local btn = GUI.newRectangle();
+                    btn.parent = self.pnlBgSwatches;
+                    btn.width = 24; btn.height = 24;
+                    btn.xradius = 4; btn.yradius = 4;
+                    btn.margins = { right = 4, bottom = 4 };
+                    btn.color = sw.hex or "#00000000";
+                    btn.strokeColor = "#888888";
+                    btn.strokeSize = 1;
+                    btn.hitTest = true;
+                    btn.cursor = "handPoint";
+                    btn.hint = sw.name;
+                    btn.onClick = function()
+                        self.popColorPicker:close();
+                        setBgColorRange(sw.hex);
+                        setStatus("Fundo: " .. sw.name);
+                    end;
+                end;
+            end;
+
+            if self.pnlFgSwatches ~= nil then
+                for i = 1, #FG_SWATCHES do
+                    local sw = FG_SWATCHES[i];
+                    local btn = GUI.newRectangle();
+                    btn.parent = self.pnlFgSwatches;
+                    btn.width = 24; btn.height = 24;
+                    btn.xradius = 4; btn.yradius = 4;
+                    btn.margins = { right = 4, bottom = 4 };
+                    btn.color = sw.hex or "#00000000";
+                    btn.strokeColor = "#888888";
+                    btn.strokeSize = 1;
+                    btn.hitTest = true;
+                    btn.cursor = "handPoint";
+                    btn.hint = sw.name;
+                    btn.onClick = function()
+                        self.popColorPicker:close();
+                        setFgColorRange(sw.hex);
+                        setStatus("Texto: " .. sw.name);
+                    end;
+                end;
+            end;
+        end;
+
+        local function actionToggleMerge()
+            if sheet == nil then return; end;
+            flushActiveEdit();
+            local r1, c1, r2, c2 = getNormRange();
+            local merged = SpreadsheetStorage.toggleMergeRange(sheet, r1, c1, r2, c2, self);
+            refreshGrid();
+            setStatus(merged and "Celulas mescladas." or "Mesclagem removida.");
+        end;
+
+        local function adjustColWidth(col, delta)
+            if sheet == nil then return; end;
+            flushActiveEdit();
+            local w = SpreadsheetStorage.getColWidth(sheet, col);
+            SpreadsheetStorage.setColWidth(sheet, col, w + delta, self);
+            refreshGrid();
+        end;
+
+        local function actionSaveCloud(silent)
+            if sheet == nil then return; end;
+            flushActiveEdit();
+            local ok, saved = pcall(SpreadsheetStorage.syncToNDB, sheet, false);
+            if not ok then
+                if not silent then
+                    showNiceAlert("Erro ao Salvar", "Nao foi possivel sincronizar com a nuvem agora. Suas alteracoes continuam salvas localmente no VHD.\n\nDetalhe: " .. tostring(saved));
+                else
+                    setStatus("Offline (salvo no VHD local)");
+                end;
+                return;
+            end;
+            if saved then
+                state.lastKnownNdbRev = tonumber(sheet.rev) or state.lastKnownNdbRev;
+                updateSyncBadge();
+                setStatus("Salvo na nuvem (NDB)!");
+            elseif not silent then
+                setStatus("Nenhuma alteracao pendente.");
+            end;
+        end;
+
+        local function actionCopyRange()
+            local r1, c1, r2, c2 = getNormRange();
+            local tsv = SpreadsheetCSV.serialize(r2 - r1 + 1, c2 - c1 + 1, function(dr, dc)
+                return getRawCell(r1 + dr - 1, c1 + dc - 1);
+            end, "\t", false);
+            System.setClipboardText(tsv);
+            setStatus(string.format("Copiado %dx%d", r2 - r1 + 1, c2 - c1 + 1));
+        end;
+
+        local function actionPasteAtSelected()
+            if sheet == nil then return; end;
+            local clip = System.getClipboardText();
+            if clip == nil or clip == "" then return; end;
+            local matrix, maxCols = SpreadsheetCSV.parse(clip);
+            if #matrix == 1 and maxCols == 1 then
+                commitCellEdit(state.selRow, state.selCol, matrix[1][1] or "");
+            elseif #matrix > 0 then
+                SpreadsheetStorage.importMatrix(sheet, matrix, maxCols, false, false, self, state.selRow, state.selCol);
+                ensureGridPool();
+                refreshGrid();
+                setStatus(string.format("Colado em %s%d (%dx%d)",
+                    SpreadsheetFormula.colIndexToName(state.selCol), state.selRow, #matrix, maxCols));
+            end;
+        end;
+
+        local function actionFindText()
+            if sheet == nil then return; end;
+            flushActiveEdit();
+            Dialogs.inputQuery("Localizar (Ctrl+F)", "Texto ou valor a procurar na aba atual:", "",
+                function(query)
+                    if not query or query == "" then return; end;
+                    local q = query:lower();
+                    local maxR, maxC = SpreadsheetStorage.getDimensions(sheet);
+                    local total = maxR * maxC;
+                    local startIdx = (state.selRow - 1) * maxC + state.selCol;
+                    for step = 1, total do
+                        local idx = ((startIdx + step - 1) % total) + 1;
+                        local r = math.floor((idx - 1) / maxC) + 1;
+                        local c = ((idx - 1) % maxC) + 1;
+                        local val = getEvalCell(r, c):lower();
+                        local raw = getRawCell(r, c):lower();
+                        if val:find(q, 1, true) or raw:find(q, 1, true) then
+                            selectCell(r, c, false, true);
+                            setStatus("Encontrado em " .. SpreadsheetFormula.colIndexToName(c) .. r);
+                            return;
+                        end;
+                    end;
+                    setStatus("Nao encontrado: " .. query);
+                end
+            );
+        end;
+
+        local function handleGridKeyDown(event)
+            local kc = event.keyCode;
+            local shift = GUI.getShiftState();
+            local r = shift.shiftKey and state.selEndRow or state.selRow;
+            local c = shift.shiftKey and state.selEndCol or state.selCol;
+
+            if shift.ctrlOrCmdKey then
+                if kc == 0x43 then actionCopyRange(); return;
+                elseif kc == 0x56 then actionPasteAtSelected(); return;
+                elseif kc == 0x58 then
+                    actionCopyRange();
+                    local r1, c1, r2, c2 = getNormRange();
+                    SpreadsheetStorage.clearRange(sheet, r1, c1, r2, c2, self);
+                    refreshGrid();
+                    return;
+                elseif kc == 0x5A then
+                    if SpreadsheetStorage.undo(sheet, self) then ensureGridPool(); refreshGrid(); setStatus("Desfeito."); end;
+                    return;
+                elseif kc == 0x59 then
+                    if SpreadsheetStorage.redo(sheet, self) then ensureGridPool(); refreshGrid(); setStatus("Refeito."); end;
+                    return;
+                elseif kc == 0x44 then
+                    local r1, c1, r2, c2 = getNormRange();
+                    SpreadsheetStorage.fillDown(sheet, r1, c1, r2, c2, self);
+                    refreshGrid(); setStatus("Preenchido para baixo.");
+                    return;
+                elseif kc == 0x52 then
+                    local r1, c1, r2, c2 = getNormRange();
+                    SpreadsheetStorage.fillRight(sheet, r1, c1, r2, c2, self);
+                    refreshGrid(); setStatus("Preenchido para direita.");
+                    return;
+                elseif kc == 0x46 then actionFindText(); return;
+                elseif kc == 0x53 then actionSaveCloud(false); return;
+                elseif kc == 0x42 then toggleBoldRange(); return;
+                elseif kc == 0x24 then selectCell(1, 1, false, true); return;
+                end;
+            end;
+
+            if kc == 0x25 then selectCell(r, c - 1, shift.shiftKey, true);
+            elseif kc == 0x26 then selectCell(r - 1, c, shift.shiftKey, true);
+            elseif kc == 0x27 then selectCell(r, c + 1, shift.shiftKey, true);
+            elseif kc == 0x28 then selectCell(r + 1, c, shift.shiftKey, true);
+            elseif kc == 0x09 then
+                if shift.shiftKey then selectCell(state.selRow, math.max(1, state.selCol - 1), false, true);
+                else selectCell(state.selRow, state.selCol + 1, false, true); end;
+            elseif kc == 0x0D or kc == 0x71 then openInlineEditor(state.selRow, state.selCol);
+            elseif kc == 0x2E or kc == 0x08 then
+                local r1, c1, r2, c2 = getNormRange();
+                SpreadsheetStorage.clearRange(sheet, r1, c1, r2, c2, self);
+                refreshGrid();
+            elseif kc == 0x21 then selectCell(math.max(1, r - 15), c, shift.shiftKey, true);
+            elseif kc == 0x22 then selectCell(r + 15, c, shift.shiftKey, true);
+            elseif kc == 0x24 then selectCell(r, 1, shift.shiftKey, true);
+            end;
+        end;
+
+        local function readStreamAsRawString(stream)
+            stream.position = 0;
+            local total = stream.size;
+            if total <= 0 then return ""; end;
+            local chunks = {};
+            while stream.remainingBytes > 0 do
+                local buf = {};
+                local n = stream:read(buf, math.min(65536, stream.remainingBytes));
+                if n <= 0 then break; end;
+                local chars = {};
+                for i = 1, n do chars[i] = string.char(buf[i]); end;
+                table.insert(chunks, table.concat(chars));
+            end;
+            return table.concat(chunks);
+        end;
+
+        local function writeRawStringToStream(stream, str)
+            local len = #str;
+            local i = 1;
+            while i <= len do
+                local endIdx = math.min(len, i + 65535);
+                local buf = {};
+                local k = 1;
+                for j = i, endIdx do
+                    buf[k] = str:byte(j);
+                    k = k + 1;
+                end;
+                stream:write(buf, #buf);
+                i = endIdx + 1;
+            end;
+        end;
+
+        local function actionImportAny()
+            if sheet == nil then return; end;
+            flushActiveEdit();
+            Dialogs.openFile("Importar Planilha (.xlsx, .xml, .csv, .tsv)", ".xlsx,.xml,.csv,.tsv,.txt", false,
+                function(files)
+                    if #files < 1 then return; end;
+                    local f = files[1];
+                    local okRead, rawBytes = pcall(readStreamAsRawString, f.stream);
+                    pcall(function() f.stream:close(); end);
+                    if not okRead or type(rawBytes) ~= "string" or rawBytes == "" then
+                        showNiceAlert("Arquivo Vazio", "Nao foi possivel ler o arquivo selecionado ou ele esta vazio.");
+                        return;
+                    end;
+
+                    local fileName = (f.name or ""):lower();
+                    local isZip = (rawBytes:sub(1, 2) == "PK") or fileName:match("%.xlsx$");
+                    local isXml = (not isZip) and (fileName:match("%.xml$") or rawBytes:match("^%s*<%?xml") or rawBytes:match("<Workbook"));
+
+                    if isZip then
+                        local ok, parsedTabs = pcall(SpreadsheetXLSX.parse, rawBytes);
+                        if not ok or type(parsedTabs) ~= "table" or #parsedTabs == 0 then
+                            showNiceAlert("Erro ao importar XLSX", "O arquivo .xlsx parece invalido ou nao possui planilhas legiveis.\n\nDetalhe: " .. tostring(parsedTabs));
+                            return;
+                        end;
+                        local nTabs = SpreadsheetStorage.importTabs(sheet, parsedTabs, true, self);
+                        state.lastKnownNdbRev = tonumber(sheet.rev) or state.lastKnownNdbRev;
+                        state.rowPageOffset = 0;
+                        selectCell(1, 1, false, true);
+                        setStatus(string.format("XLSX importado (%d aba(s))", nTabs));
+                    elseif isXml then
+                        local ok, parsedTabs = pcall(SpreadsheetExcelXML.parse, SpreadsheetCSV.ensureUTF8(SpreadsheetCSV.stripBOM(rawBytes)));
+                        if not ok or type(parsedTabs) ~= "table" or #parsedTabs == 0 then
+                            showNiceAlert("Erro ao importar XML", "O arquivo XML nao esta no formato Excel Spreadsheet 2003 valido.\n\nDetalhe: " .. tostring(parsedTabs));
+                            return;
+                        end;
+                        local nTabs = SpreadsheetStorage.importTabs(sheet, parsedTabs, true, self);
+                        state.lastKnownNdbRev = tonumber(sheet.rev) or state.lastKnownNdbRev;
+                        state.rowPageOffset = 0;
+                        selectCell(1, 1, false, true);
+                        setStatus(string.format("XML importado (%d aba(s))", nTabs));
+                    else
+                        local ok, matrix, maxCols = pcall(SpreadsheetCSV.parse, rawBytes);
+                        if not ok or type(matrix) ~= "table" or #matrix == 0 then
+                            showNiceAlert("Erro ao importar CSV/TSV", "Nao foi possivel interpretar o arquivo de texto selecionado.");
+                            return;
+                        end;
+                        local rowsImported, colsImported = SpreadsheetStorage.importMatrix(sheet, matrix, maxCols, true, true, self);
+                        state.lastKnownNdbRev = tonumber(sheet.rev) or state.lastKnownNdbRev;
+                        state.rowPageOffset = 0;
+                        state.selRow, state.selCol = 1, 1;
+                        state.selEndRow, state.selEndCol = 1, 1;
+                        ensureGridPool();
+                        refreshGrid();
+                        setStatus(string.format("CSV importado: %d x %d", rowsImported, colsImported));
+                    end;
+                end
+            );
+        end;
+
+        local function actionPasteAllFromExcel()
+            if sheet == nil then return; end;
+            flushActiveEdit();
+            local clip = System.getClipboardText();
+            if clip == nil or clip == "" then
+                showNiceAlert("Area de Transferencia Vazia", "Copie celulas no Excel ou Google Sheets (Ctrl+C) antes de colar.");
+                return;
+            end;
+            local matrix, maxCols = SpreadsheetCSV.parse(clip);
+            if #matrix == 0 then
+                showNiceAlert("Dados Invalidos", "Nao foi possivel reconhecer dados tabulares na area de transferencia.");
+                return;
+            end;
+            local rowsImported, colsImported = SpreadsheetStorage.importMatrix(sheet, matrix, maxCols, true, false, self);
+            state.rowPageOffset = 0;
+            state.selRow, state.selCol = 1, 1;
+            state.selEndRow, state.selEndCol = 1, 1;
+            ensureGridPool();
+            refreshGrid();
+            setStatus(string.format("Colado (VHD): %d x %d", rowsImported, colsImported));
+        end;
+
+        local function actionExportCSV()
+            if sheet == nil then return; end;
+            flushActiveEdit();
+            local maxR, maxC = SpreadsheetStorage.getDimensions(sheet);
+            local csvText = SpreadsheetCSV.serialize(maxR, maxC, getRawCell, ";", true);
+            local stream = Utils.newMemoryStream();
+            stream:writeBinary("utf8", csvText);
+            stream.position = 0;
+            Dialogs.saveFile("Exportar aba atual como CSV", stream, "planilha.csv", "text/csv",
+                function() stream:close(); setStatus("CSV exportado."); end,
+                function() stream:close(); end
+            );
+        end;
+
+        local function actionExportXLSX()
+            if sheet == nil then return; end;
+            flushActiveEdit();
+            local tabs, _ = SpreadsheetStorage.getTabs(sheet);
+            local evalCache = {};
+            local xlsxBytes = SpreadsheetXLSX.serialize(tabs, function(r, c, tabName)
+                local raw = SpreadsheetStorage.getCell(sheet, r, c, tabName);
+                if raw:sub(1, 1) == "=" then
+                    return SpreadsheetFormula.evaluate(raw, getRawCell, nil, evalCache, (tabName or "") .. "!" .. r .. "," .. c);
+                end;
+                return raw;
+            end);
+            local stream = Utils.newMemoryStream();
+            writeRawStringToStream(stream, xlsxBytes);
+            stream.position = 0;
+            Dialogs.saveFile("Exportar planilha como Excel (.xlsx)", stream, "planilha.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                function() stream:close(); setStatus("XLSX exportado."); end,
+                function() stream:close(); end
+            );
+        end;
+
+        local function actionExportExcelXML()
+            if sheet == nil then return; end;
+            flushActiveEdit();
+            local tabs, _ = SpreadsheetStorage.getTabs(sheet);
+            local evalCache = {};
+            local xmlStr = SpreadsheetExcelXML.serialize(tabs, function(r, c, tabName)
+                local raw = SpreadsheetStorage.getCell(sheet, r, c, tabName);
+                if raw:sub(1, 1) == "=" then
+                    return SpreadsheetFormula.evaluate(raw, getRawCell, nil, evalCache, (tabName or "") .. "!" .. r .. "," .. c);
+                end;
+                return raw;
+            end);
+            local stream = Utils.newMemoryStream();
+            stream:writeBinary("utf8", xmlStr);
+            stream.position = 0;
+            Dialogs.saveFile("Exportar como Excel XML (.xml)", stream, "planilha.xml", "application/xml",
+                function() stream:close(); setStatus("Excel XML exportado."); end,
+                function() stream:close(); end
+            );
+        end;
+
+        local function actionCopyAllTSV()
+            if sheet == nil then return; end;
+            flushActiveEdit();
+            local maxR, maxC = SpreadsheetStorage.getDimensions(sheet);
+            local evalCache = {};
+            local tsvText = SpreadsheetCSV.serialize(maxR, maxC, function(r, c)
+                return getEvalCell(r, c, evalCache);
+            end, "\t", false);
+            System.setClipboardText(tsvText);
+            setStatus("Aba copiada (Ctrl+V no Excel).");
+        end;
+
+        local function actionRollSelected()
+            if sheet == nil then return; end;
+            flushActiveEdit();
+            local mesa = Firecast.getMesaDe(sheet);
+            if mesa == nil or mesa.activeChat == nil then
+                showNiceAlert("Mesa Nao Encontrada", "Abra esta ficha dentro de uma mesa com chat ativo para enviar rolagens.");
+                return;
+            end;
+
+            local val = (getEvalCell(state.selRow, state.selCol) or ""):match("^%s*(.-)%s*$");
+            local addr = SpreadsheetFormula.colIndexToName(state.selCol) .. tostring(state.selRow);
+
+            if val == "" then
+                showNiceAlert("Celula Vazia (" .. addr .. ")", "Selecione uma celula com um numero (rola 1d20 + valor), uma expressao de dados (ex: 1d20+5, 2d6) ou um texto.");
+                return;
+            end;
+
+            local num = tonumber((val:gsub(",", ".")));
+            if num ~= nil then
+                local expr = (num >= 0) and ("1d20 + " .. tostring(num)) or ("1d20 - " .. tostring(math.abs(num)));
+                local okParse, rolagem = pcall(Firecast.interpretarRolagem, expr);
+                if okParse and rolagem ~= nil then
+                    local okRoll, errRoll = pcall(function()
+                        mesa.activeChat:rolarDados(rolagem, "Planilha [" .. addr .. "]");
+                    end);
+                    if not okRoll then
+                        showNiceAlert("Erro na Rolagem", "Nao foi possivel enviar a rolagem para o chat:\n" .. tostring(errRoll));
+                    end;
+                else
+                    showNiceAlert("Erro na Rolagem", "Expressao de rolagem invalida: " .. expr);
+                end;
+            elseif val:match("%d*[dD]%d+") then
+                local okParse, rolagem = pcall(Firecast.interpretarRolagem, val);
+                if okParse and rolagem ~= nil and rolagem.possuiAlgumDado then
+                    local okRoll, errRoll = pcall(function()
+                        mesa.activeChat:rolarDados(rolagem, "Planilha [" .. addr .. "]");
+                    end);
+                    if not okRoll then
+                        showNiceAlert("Erro ao Rolar Dados", "O Firecast recusou a rolagem '" .. val .. "'.\nVerifique a sintaxe dos dados (ex: 1d20+5).");
+                    end;
+                else
+                    showNiceAlert("Dados Invalidos (" .. addr .. ")", "A expressao '" .. val .. "' nao e uma rolagem de dados valida no Firecast.\nExemplos validos: 1d20+5, 2d6, 3d8-1.");
+                end;
+            else
+                local okMsg, errMsg = pcall(function()
+                    mesa.activeChat:enviarMensagem("Planilha [" .. addr .. "]: " .. val);
+                end);
+                if not okMsg then
+                    showNiceAlert("Erro ao Enviar", "Nao foi possivel enviar a mensagem ao chat:\n" .. tostring(errMsg));
+                end;
+            end;
+        end;
+
+        local function actionClearTab()
+            if sheet == nil then return; end;
+            flushActiveEdit();
+            Dialogs.confirmYesNo("Deseja limpar todas as celulas da aba atual?",
+                function(confirmed)
+                    if confirmed then
+                        SpreadsheetStorage.clearActiveTab(sheet, self);
+                        state.lastKnownNdbRev = tonumber(sheet.rev) or state.lastKnownNdbRev;
+                        state.rowPageOffset = 0;
+                        state.selRow, state.selCol = 1, 1;
+                        state.selEndRow, state.selEndCol = 1, 1;
+                        ensureGridPool();
+                        refreshGrid();
+                        setStatus("Aba limpa.");
+                    end;
+                end
+            );
+        end;
+
+        local function actionRenameTab()
+            if sheet == nil then return; end;
+            local tabs, idx = SpreadsheetStorage.getTabs(sheet);
+            local currentName = tabs[idx] and tabs[idx].name or "Planilha1";
+            Dialogs.inputQuery("Renomear Aba", "Novo nome da aba:", currentName,
+                function(newName)
+                    if newName and newName ~= "" then
+                        SpreadsheetStorage.renameActiveTab(sheet, newName, self);
+                        refreshTabsBar();
+                    end;
+                end
+            );
+        end;
+
+        local function actionOpenConfig()
+            if sheet == nil or self.popConfig == nil then return; end;
+            local r, c = SpreadsheetStorage.getRenderPrefs(sheet);
+            self.edtCfgRows.text = r and tostring(r) or "";
+            self.edtCfgCols.text = c and tostring(c) or "";
+            self.popConfig:show("center", self);
+        end;
+
+        --- Helper para montar menus popup 100% estilizados pelo tema (sem botoes nativos)
+        local function populateMenuPopup(popup, box, items)
+            table.insert(state.popupBoxes, box);
+            for _, item in ipairs(items) do
+                if item.sep then
+                    local sp = GUI.newRectangle();
+                    sp.parent = box;
+                    sp.align = "top";
+                    sp.height = 1;
+                    sp.margins = { top = 3, bottom = 3, left = 4, right = 4 };
+                    table.insert(state.popupBoxes, sp);
+                else
+                    makeFlatBtn(box, {
+                        align = "top",
+                        height = 26,
+                        text = item.text,
+                        variant = "ghost",
+                        horzAlign = "leading",
+                        padding = { left = 8, right = 8 },
+                        margins = { bottom = 1 },
+                        onClick = function()
+                            popup:close();
+                            item.fn();
+                        end
+                    });
+                end;
+            end;
+        end;
+
+        local function buildChromeOnce()
+            if state.chromeBuilt then return; end;
+            state.chromeBuilt = true;
+
+            -- Barra de Menu Superior
+            makeFlatBtn(self.pnlMenuLeft, { align="left", width=72, text="Arquivo", variant="ghost", margins={right=2}, onClick=function(b) self.popMenuArquivo:show("bottom", b); end });
+            makeFlatBtn(self.pnlMenuLeft, { align="left", width=62, text="Editar",  variant="ghost", margins={right=2}, onClick=function(b) self.popMenuEditar:show("bottom", b); end });
+            makeFlatBtn(self.pnlMenuLeft, { align="left", width=62, text="Inserir", variant="ghost", margins={right=2}, onClick=function(b) self.popMenuInserir:show("bottom", b); end });
+            makeFlatBtn(self.pnlMenuLeft, { align="left", width=74, text="Formatar",variant="ghost", margins={right=2}, onClick=function(b) self.popMenuFormatar:show("bottom", b); end });
+            makeFlatBtn(self.pnlMenuLeft, { align="left", width=60, text="Exibir",  variant="ghost", margins={right=2}, onClick=function(b) self.popMenuExibir:show("bottom", b); end });
+
+            local _, lblTh = makeFlatBtn(self.pnlMenuRight, { align="right", width=72, text="Claro", variant="solid", margins={left=6}, onClick=function() actionToggleTheme(); end });
+            state.lblThemeToggle = lblTh;
+            makeFlatBtn(self.pnlMenuRight, { align="right", width=68, text="Salvar", variant="accent", bold=true, margins={left=6}, hint="Salvar na nuvem (Ctrl+S)", onClick=function() actionSaveCloud(false); end });
+
+            -- Barra de Acesso Rapido
+            makeFlatBtn(self.pnlToolbarFlow, { width=28, height=24, text="↺", variant="ghost", margins={right=2}, hint="Desfazer (Ctrl+Z)", onClick=function() if SpreadsheetStorage.undo(sheet, self) then ensureGridPool(); refreshGrid(); end; end });
+            makeFlatBtn(self.pnlToolbarFlow, { width=28, height=24, text="↻", variant="ghost", margins={right=6}, hint="Refazer (Ctrl+Y)", onClick=function() if SpreadsheetStorage.redo(sheet, self) then ensureGridPool(); refreshGrid(); end; end });
+
+            local s1 = GUI.newRectangle(); s1.parent = self.pnlToolbarFlow; s1.width = 1; s1.height = 18; s1.margins = {right=6, top=3}; self.sep1 = s1;
+
+            makeFlatBtn(self.pnlToolbarFlow, { width=28, height=24, text="B", bold=true, variant="solid", margins={right=4}, hint="Negrito (Ctrl+B)", onClick=function() toggleBoldRange(); end });
+            makeFlatBtn(self.pnlToolbarFlow, { width=64, height=24, text="Cores ▾", variant="solid", margins={right=4}, hint="Cor de fundo e texto", onClick=function(b) buildSwatchesOnce(); self.popColorPicker:show("bottom", b); end });
+            makeFlatBtn(self.pnlToolbarFlow, { width=70, height=24, text="Alinhar ▾", variant="solid", margins={right=4}, hint="Alinhamento", onClick=function(b) self.popMenuAlign:show("bottom", b); end });
+            makeFlatBtn(self.pnlToolbarFlow, { width=62, height=24, text="Mesclar", variant="solid", margins={right=6}, hint="Mesclar / Desmesclar", onClick=function() actionToggleMerge(); end });
+
+            local s2 = GUI.newRectangle(); s2.parent = self.pnlToolbarFlow; s2.width = 1; s2.height = 18; s2.margins = {right=6, top=3}; self.sep2 = s2;
+
+            makeFlatBtn(self.pnlToolbarFlow, { width=44, height=24, text="-Larg", variant="ghost", margins={right=2}, hint="Diminuir largura da coluna", onClick=function() adjustColWidth(state.selCol, -24); end });
+            makeFlatBtn(self.pnlToolbarFlow, { width=46, height=24, text="+Larg", variant="ghost", margins={right=6}, hint="Aumentar largura da coluna", onClick=function() adjustColWidth(state.selCol, 24); end });
+
+            local s3 = GUI.newRectangle(); s3.parent = self.pnlToolbarFlow; s3.width = 1; s3.height = 18; s3.margins = {right=6, top=3}; self.sep3 = s3;
+
+            makeFlatBtn(self.pnlToolbarFlow, { width=58, height=24, text="Buscar", variant="ghost", margins={right=4}, hint="Localizar (Ctrl+F)", onClick=function() actionFindText(); end });
+            makeFlatBtn(self.pnlToolbarFlow, { width=62, height=24, text="Rolar", variant="solid", hint="Rolar celula no chat da mesa", onClick=function() actionRollSelected(); end });
+
+            -- Botoes do Rodape
+            makeFlatBtn(self.pnlTabActions, { align="left", width=54, text="+ Aba", variant="solid", margins={right=3}, onClick=function() SpreadsheetStorage.addTab(sheet, nil, self); state.rowPageOffset=0; selectCell(1,1,false,true); end });
+            makeFlatBtn(self.pnlTabActions, { align="left", width=52, text="- Aba", variant="ghost", margins={right=3}, onClick=function() if SpreadsheetStorage.deleteActiveTab(sheet, self) then state.rowPageOffset=0; selectCell(1,1,false,true); end; end });
+            makeFlatBtn(self.pnlTabActions, { align="left", width=70, text="Renomear", variant="ghost", margins={right=6}, onClick=function() actionRenameTab(); end });
+            makeFlatBtn(self.pnlTabActions, { align="left", width=54, text="▲ Pag", variant="ghost", margins={right=2}, onClick=function() if state.rowPageOffset > 0 then state.rowPageOffset = math.max(0, state.rowPageOffset - state.renderRows); ensureGridPool(); refreshGrid(); end; end });
+            makeFlatBtn(self.pnlTabActions, { align="left", width=54, text="▼ Pag", variant="ghost", onClick=function() state.rowPageOffset = state.rowPageOffset + state.renderRows; SpreadsheetStorage.setDimensions(sheet, state.rowPageOffset + state.renderRows, nil, self); ensureGridPool(); refreshGrid(); end });
+
+            -- Popups Dropdowns 100% estilizados pelo tema
+            populateMenuPopup(self.popMenuArquivo, self.boxMenuArquivo, {
+                { text = "Importar (XLSX / XML / CSV)...", fn = actionImportAny },
+                { sep = true },
+                { text = "Exportar Excel (.xlsx)...", fn = actionExportXLSX },
+                { text = "Exportar Excel XML (.xml)...", fn = actionExportExcelXML },
+                { text = "Exportar CSV (.csv)...", fn = actionExportCSV },
+                { sep = true },
+                { text = "Salvar na Nuvem (Ctrl+S)", fn = function() actionSaveCloud(false); end },
+                { text = "Limpar Aba Atual", fn = actionClearTab }
+            });
+
+            populateMenuPopup(self.popMenuEditar, self.boxMenuEditar, {
+                { text = "Desfazer (Ctrl+Z)", fn = function() if SpreadsheetStorage.undo(sheet, self) then ensureGridPool(); refreshGrid(); end; end },
+                { text = "Refazer (Ctrl+Y)", fn = function() if SpreadsheetStorage.redo(sheet, self) then ensureGridPool(); refreshGrid(); end; end },
+                { sep = true },
+                { text = "Recortar (Ctrl+X)", fn = function() actionCopyRange(); local r1,c1,r2,c2=getNormRange(); SpreadsheetStorage.clearRange(sheet,r1,c1,r2,c2,self); refreshGrid(); end },
+                { text = "Copiar Selecao (Ctrl+C)", fn = actionCopyRange },
+                { text = "Colar Aqui (Ctrl+V)", fn = actionPasteAtSelected },
+                { sep = true },
+                { text = "Copiar Tudo para Excel", fn = actionCopyAllTSV },
+                { text = "Colar Tabela do Excel", fn = actionPasteAllFromExcel },
+                { sep = true },
+                { text = "Localizar... (Ctrl+F)", fn = actionFindText }
+            });
+
+            populateMenuPopup(self.popMenuInserir, self.boxMenuInserir, {
+                { text = "Inserir Linha Acima", fn = function() SpreadsheetStorage.insertRow(sheet, state.selRow, self); ensureGridPool(); refreshGrid(); end },
+                { text = "Excluir Linha Atual", fn = function() SpreadsheetStorage.deleteRow(sheet, state.selRow, self); ensureGridPool(); refreshGrid(); end },
+                { sep = true },
+                { text = "Inserir Coluna Antes", fn = function() SpreadsheetStorage.insertCol(sheet, state.selCol, self); ensureGridPool(); refreshGrid(); end },
+                { text = "Excluir Coluna Atual", fn = function() SpreadsheetStorage.deleteCol(sheet, state.selCol, self); ensureGridPool(); refreshGrid(); end },
+                { sep = true },
+                { text = "Nova Aba (+ Aba)", fn = function() SpreadsheetStorage.addTab(sheet, nil, self); state.rowPageOffset=0; selectCell(1,1,false,true); end }
+            });
+
+            populateMenuPopup(self.popMenuFormatar, self.boxMenuFormatar, {
+                { text = "Negrito (Ctrl+B)", fn = toggleBoldRange },
+                { text = "Mesclar / Desmesclar", fn = actionToggleMerge },
+                { sep = true },
+                { text = "Preencher Baixo (Ctrl+D)", fn = function() local r1,c1,r2,c2=getNormRange(); SpreadsheetStorage.fillDown(sheet,r1,c1,r2,c2,self); refreshGrid(); end },
+                { text = "Preencher Direita (Ctrl+R)", fn = function() local r1,c1,r2,c2=getNormRange(); SpreadsheetStorage.fillRight(sheet,r1,c1,r2,c2,self); refreshGrid(); end },
+                { sep = true },
+                { text = "Ordenar Coluna A → Z", fn = function() local r1,c1,r2,c2=getNormRange(); if r2==r1 then r1=1; r2=SpreadsheetStorage.getDimensions(sheet); c1=1; c2=state.renderCols; end; SpreadsheetStorage.sortRangeByCol(sheet,r1,c1,r2,c2,state.selCol,true,self); refreshGrid(); end },
+                { text = "Ordenar Coluna Z → A", fn = function() local r1,c1,r2,c2=getNormRange(); if r2==r1 then r1=1; r2=SpreadsheetStorage.getDimensions(sheet); c1=1; c2=state.renderCols; end; SpreadsheetStorage.sortRangeByCol(sheet,r1,c1,r2,c2,state.selCol,false,self); refreshGrid(); end },
+                { text = "Aumentar Largura (+24px)", fn = function() adjustColWidth(state.selCol, 24); end }
+            });
+
+            populateMenuPopup(self.popMenuExibir, self.boxMenuExibir, {
+                { text = "Alternar Tema Claro/Escuro", fn = actionToggleTheme },
+                { text = "Configurar Grade (Linhas/Cols)", fn = actionOpenConfig },
+                { text = "Rolar Celula no Chat", fn = actionRollSelected }
+            });
+
+            populateMenuPopup(self.popMenuAlign, self.boxMenuAlign, {
+                { text = "Automatico", fn = function() setAlignRange(nil); end },
+                { text = "Esquerda", fn = function() setAlignRange("leading"); end },
+                { text = "Centro", fn = function() setAlignRange("center"); end },
+                { text = "Direita", fn = function() setAlignRange("trailing"); end }
+            });
+
+            populateMenuPopup(self.popCellMenu, self.boxCellMenu, {
+                { text = "Editar (F2)", fn = function() openInlineEditor(state.selRow, state.selCol); end },
+                { text = "Copiar (Ctrl+C)", fn = actionCopyRange },
+                { text = "Colar Aqui (Ctrl+V)", fn = actionPasteAtSelected },
+                { text = "Limpar Selecao (Del)", fn = function() local r1,c1,r2,c2=getNormRange(); SpreadsheetStorage.clearRange(sheet,r1,c1,r2,c2,self); refreshGrid(); end },
+                { sep = true },
+                { text = "Negrito (Ctrl+B)", fn = toggleBoldRange },
+                { text = "Cores...", fn = function() buildSwatchesOnce(); self.popColorPicker:show("center", self); end },
+                { text = "Mesclar / Desmesclar", fn = actionToggleMerge },
+                { sep = true },
+                { text = "Preencher Baixo (Ctrl+D)", fn = function() local r1,c1,r2,c2=getNormRange(); SpreadsheetStorage.fillDown(sheet,r1,c1,r2,c2,self); refreshGrid(); end },
+                { text = "Inserir Linha Acima", fn = function() SpreadsheetStorage.insertRow(sheet, state.selRow, self); ensureGridPool(); refreshGrid(); end },
+                { text = "Excluir Linha Atual", fn = function() SpreadsheetStorage.deleteRow(sheet, state.selRow, self); ensureGridPool(); refreshGrid(); end },
+                { sep = true },
+                { text = "Rolar no Chat", fn = actionRollSelected }
+            });
+
+            populateMenuPopup(self.popColMenu, self.boxColMenu, {
+                { text = "Ordenar A → Z", fn = function() local r1,c1,r2,c2=getNormRange(); if r2==r1 then r1=1; r2=SpreadsheetStorage.getDimensions(sheet); c1=1; c2=state.renderCols; end; SpreadsheetStorage.sortRangeByCol(sheet,r1,c1,r2,c2,state.menuCol,true,self); refreshGrid(); end },
+                { text = "Ordenar Z → A", fn = function() local r1,c1,r2,c2=getNormRange(); if r2==r1 then r1=1; r2=SpreadsheetStorage.getDimensions(sheet); c1=1; c2=state.renderCols; end; SpreadsheetStorage.sortRangeByCol(sheet,r1,c1,r2,c2,state.menuCol,false,self); refreshGrid(); end },
+                { sep = true },
+                { text = "Aumentar Largura (+24)", fn = function() adjustColWidth(state.menuCol, 24); end },
+                { text = "Diminuir Largura (-24)", fn = function() adjustColWidth(state.menuCol, -24); end },
+                { sep = true },
+                { text = "Inserir Coluna Antes", fn = function() SpreadsheetStorage.insertCol(sheet, state.menuCol, self); ensureGridPool(); refreshGrid(); end },
+                { text = "Excluir Coluna", fn = function() SpreadsheetStorage.deleteCol(sheet, state.menuCol, self); ensureGridPool(); refreshGrid(); end }
+            });
+
+            table.insert(state.popupBoxes, self.boxColorPicker);
+            table.insert(state.popupBoxes, self.boxConfig);
+            table.insert(state.popupBoxes, self.boxAlert);
+            table.insert(state.popupLabels, self.lblColorBgTitle);
+            table.insert(state.popupLabels, self.lblColorFgTitle);
+            table.insert(state.popupLabels, self.lblCfgTitle);
+            table.insert(state.popupLabels, self.lblCfgRows);
+            table.insert(state.popupLabels, self.lblCfgCols);
+            table.insert(state.popupLabels, self.lblAlertTitle);
+            table.insert(state.popupLabels, self.lblAlertMsg);
+
+            makeFlatBtn(self.pnlAlertBtns, { align="right", width=90, height=28, text="OK", variant="accent", bold=true, onClick=function() self.popAlert:close(); focusKeySink(); end });
+            makeFlatBtn(self.pnlCfgBtns, { left=0, top=0, width=112, height=28, text="Aplicar", variant="accent", bold=true, onClick=function() SpreadsheetStorage.setRenderPrefs(sheet, tonumber(self.edtCfgRows.text), tonumber(self.edtCfgCols.text)); self.popConfig:close(); ensureGridPool(); refreshGrid(); end });
+            makeFlatBtn(self.pnlCfgBtns, { left=120, top=0, width=112, height=28, text="Auto (2x Tela)", variant="solid", onClick=function() SpreadsheetStorage.setRenderPrefs(sheet, nil, nil); self.popConfig:close(); ensureGridPool(); refreshGrid(); end });
+        end;
+        ]]>
+    </script>
+
+    <!-- Auto-save periodico (60s) -->
+    <timer name="tmrAutoSave" interval="60000" enabled="true">
+        <event name="onTimer">
+            actionSaveCloud(true);
+        </event>
+    </timer>
+
+    <!-- Receptor oculto de teclado -->
+    <edit name="edtKeySink" left="-300" top="-300" width="10" height="10" transparent="true">
+        <event name="onKeyDown">
+            handleGridKeyDown(event);
+        </event>
+        <event name="onChange">
+            if not state.isUpdatingUI and self.edtKeySink.text ~= "" then
+                local typed = self.edtKeySink.text;
+                state.isUpdatingUI = true;
+                self.edtKeySink.text = "";
+                state.isUpdatingUI = false;
+                openInlineEditor(state.selRow, state.selCol, typed);
+            end;
+        </event>
+    </edit>
+
+    <!-- Popups Dropdowns com drawContainer="false" e fundo estilizado -->
+    <popup name="popMenuArquivo" width="230" height="206" backOpacity="0.15" drawContainer="false">
+        <rectangle name="boxMenuArquivo" align="client" xradius="6" yradius="6" strokeSize="1" padding="{left=6, right=6, top=6, bottom=6}"/>
+    </popup>
+
+    <popup name="popMenuEditar" width="225" height="256" backOpacity="0.15" drawContainer="false">
+        <rectangle name="boxMenuEditar" align="client" xradius="6" yradius="6" strokeSize="1" padding="{left=6, right=6, top=6, bottom=6}"/>
+    </popup>
+
+    <popup name="popMenuInserir" width="205" height="156" backOpacity="0.15" drawContainer="false">
+        <rectangle name="boxMenuInserir" align="client" xradius="6" yradius="6" strokeSize="1" padding="{left=6, right=6, top=6, bottom=6}"/>
+    </popup>
+
+    <popup name="popMenuFormatar" width="225" height="240" backOpacity="0.15" drawContainer="false">
+        <rectangle name="boxMenuFormatar" align="client" xradius="6" yradius="6" strokeSize="1" padding="{left=6, right=6, top=6, bottom=6}"/>
+    </popup>
+
+    <popup name="popMenuExibir" width="225" height="96" backOpacity="0.15" drawContainer="false">
+        <rectangle name="boxMenuExibir" align="client" xradius="6" yradius="6" strokeSize="1" padding="{left=6, right=6, top=6, bottom=6}"/>
+    </popup>
+
+    <popup name="popMenuAlign" width="145" height="122" backOpacity="0.15" drawContainer="false">
+        <rectangle name="boxMenuAlign" align="client" xradius="6" yradius="6" strokeSize="1" padding="{left=6, right=6, top=6, bottom=6}"/>
+    </popup>
+
+    <popup name="popColorPicker" width="184" height="172" backOpacity="0.15" drawContainer="false">
+        <rectangle name="boxColorPicker" align="client" xradius="6" yradius="6" strokeSize="1" padding="{left=10, right=10, top=8, bottom=8}">
+            <label name="lblColorBgTitle" align="top" height="18" text="Cor de Fundo:" fontSize="11" fontStyle="bold" margins="{bottom=4}"/>
+            <flowLayout name="pnlBgSwatches" align="top" height="58" margins="{bottom=6}"/>
+            <label name="lblColorFgTitle" align="top" height="18" text="Cor do Texto:" fontSize="11" fontStyle="bold" margins="{bottom=4}"/>
+            <flowLayout name="pnlFgSwatches" align="top" height="56"/>
+        </rectangle>
+    </popup>
+
+    <popup name="popCellMenu" width="205" height="332" backOpacity="0.2" drawContainer="false">
+        <rectangle name="boxCellMenu" align="client" xradius="6" yradius="6" strokeSize="1" padding="{left=6, right=6, top=6, bottom=6}"/>
+    </popup>
+
+    <popup name="popColMenu" width="195" height="196" backOpacity="0.2" drawContainer="false">
+        <rectangle name="boxColMenu" align="client" xradius="6" yradius="6" strokeSize="1" padding="{left=6, right=6, top=6, bottom=6}"/>
+    </popup>
+
+    <popup name="popAlert" width="340" height="175" backOpacity="0.35" drawContainer="false">
+        <rectangle name="boxAlert" align="client" xradius="6" yradius="6" strokeSize="1" padding="{left=14, right=14, top=12, bottom=12}">
+            <label name="lblAlertTitle" align="top" height="22" text="Aviso" fontStyle="bold" fontSize="14" margins="{bottom=6}"/>
+            <label name="lblAlertMsg" align="client" text="" wordWrap="true" vertTextAlign="leading" fontSize="12"/>
+            <layout name="pnlAlertBtns" align="bottom" height="28" margins="{top=8}"/>
+        </rectangle>
+    </popup>
+
+    <popup name="popConfig" width="268" height="166" backOpacity="0.35" drawContainer="false">
+        <rectangle name="boxConfig" align="client" xradius="6" yradius="6" strokeSize="1" padding="{left=14, right=14, top=12, bottom=12}">
+            <label name="lblCfgTitle" align="top" height="22" text="Ajuste Fino da Grade (Vazio = 2x Tela)" fontStyle="bold" margins="{bottom=8}"/>
+            <layout align="top" height="28" margins="{bottom=6}">
+                <label name="lblCfgRows" left="0" top="4" width="136" text="Linhas abertas (max 150):"/>
+                <rectangle name="pnlCfgRowsBox" left="140" top="0" width="90" height="26" xradius="4" yradius="4" strokeSize="1">
+                    <edit name="edtCfgRows" align="client" transparent="true" type="number"/>
+                </rectangle>
+            </layout>
+            <layout align="top" height="28" margins="{bottom=10}">
+                <label name="lblCfgCols" left="0" top="4" width="136" text="Colunas abertas (max 36):"/>
+                <rectangle name="pnlCfgColsBox" left="140" top="0" width="90" height="26" xradius="4" yradius="4" strokeSize="1">
+                    <edit name="edtCfgCols" align="client" transparent="true" type="number"/>
+                </rectangle>
+            </layout>
+            <layout name="pnlCfgBtns" align="top" height="28"/>
+        </rectangle>
+    </popup>
+
+    <!-- Fundo raiz da aplicacao -->
+    <rectangle name="pnlRootBg" align="client" color="#18191B" strokeSize="0">
+
+        <!-- 1. Barra de Menu Superior -->
+        <rectangle name="pnlMenuBarBg" align="top" height="30" color="#202124" strokeColor="#303134" strokeSize="1">
+            <layout align="client" padding="{left=6, right=8, top=3, bottom=3}">
+                <layout name="pnlMenuLeft" align="left" width="380"/>
+                <layout name="pnlMenuRight" align="right" width="290">
+                    <label name="lblSyncState" align="right" width="128" text="✓ Nuvem" vertTextAlign="center" horzTextAlign="trailing" fontColor="#34A853" fontSize="11"/>
+                </layout>
+            </layout>
+        </rectangle>
+
+        <!-- 2. Barra de Acesso Rapido -->
+        <rectangle name="pnlToolbarBg" align="top" height="32" color="#202124" strokeColor="#303134" strokeSize="1">
+            <flowLayout name="pnlToolbarFlow" align="client" autoHeight="false" horzAlign="leading" padding="{left=6, right=6, top=4, bottom=4}"/>
+        </rectangle>
+
+        <!-- 3. Barra de Formula -->
+        <rectangle name="pnlFormulaBg" align="top" height="32" color="#202124" strokeColor="#303134" strokeSize="1">
+            <layout align="client" padding="{left=6, right=6, top=3, bottom=3}">
+                <rectangle name="pnlCellAddrBox" left="0" top="0" width="84" height="26" xradius="4" yradius="4" strokeSize="1">
+                    <edit name="edtCellAddr" align="client" text="A1" transparent="true" horzTextAlign="center" fontStyle="bold" fontSize="12">
+                        <event name="onKeyDown">
+                            if event.keyCode == 13 then
+                                local a, b = self.edtCellAddr.text:match("^([^:]+):([^:]+)$");
+                                if a and b then
+                                    local r1, c1 = SpreadsheetFormula.parseCellRef(a);
+                                    local r2, c2 = SpreadsheetFormula.parseCellRef(b);
+                                    if r1 and c1 and r2 and c2 then
+                                        state.selRow, state.selCol = r1, c1;
+                                        state.selEndRow, state.selEndCol = r2, c2;
+                                        refreshGrid(); focusKeySink(); return;
+                                    end;
+                                end;
+                                local r, c = SpreadsheetFormula.parseCellRef(self.edtCellAddr.text);
+                                if r and c then selectCell(r, c, false, true); else updateFormulaBar(); end;
+                            end;
+                        </event>
+                    </edit>
+                </rectangle>
+
+                <label name="lblFx" left="88" top="0" width="22" height="26" text="fx" horzTextAlign="center" vertTextAlign="center" fontColor="#9AA0A6" fontStyle="italic"/>
+
+                <rectangle name="pnlFormulaInputBox" left="112" top="0" width="440" height="26" xradius="4" yradius="4" strokeSize="1">
+                    <edit name="edtFormulaBar" align="client" transparent="true" fontSize="13">
+                        <event name="onEnter">
+                            state.formulaTarget = { r = state.selRow, c = state.selCol };
+                        </event>
+                        <event name="onKeyDown">
+                            if event.keyCode == 13 then
+                                local target = state.formulaTarget or { r = state.selRow, c = state.selCol };
+                                state.formulaTarget = nil;
+                                commitCellEdit(target.r, target.c, self.edtFormulaBar.text);
+                                selectCell(target.r + 1, target.c, false, true);
+                            end;
+                        </event>
+                        <event name="onExit">
+                            if not state.isUpdatingUI and state.formulaTarget ~= nil then
+                                local target = state.formulaTarget;
+                                state.formulaTarget = nil;
+                                commitCellEdit(target.r, target.c, self.edtFormulaBar.text);
+                            end;
+                        </event>
+                    </edit>
+                </rectangle>
+
+                <label name="lblRangeStats" left="560" top="0" width="240" height="26" text="" vertTextAlign="center" fontSize="11" fontStyle="bold"/>
+                <label name="lblStatus" left="806" top="0" width="280" height="26" text="Pronto" vertTextAlign="center" fontSize="11"/>
+            </layout>
+        </rectangle>
+
+        <!-- 4. Barra de Abas no Rodape -->
+        <rectangle name="pnlTabsBg" align="bottom" height="32" color="#202124" strokeColor="#303134" strokeSize="1">
+            <layout align="client" padding="{left=6, right=8, top=4, bottom=4}">
+                <label name="lblPageInfo" align="right" width="126" text="" vertTextAlign="center" horzTextAlign="trailing" fontSize="11" margins="{left=6}"/>
+                <layout name="pnlTabActions" align="right" width="308" margins="{left=4}"/>
+                <flowLayout name="pnlTabs" align="client" autoHeight="false" horzAlign="leading"/>
+            </layout>
+        </rectangle>
+
+        <!-- 5. Area Principal com ScrollBox Nativo -->
+        <layout align="client">
+            <scrollBox name="sbMain" align="client">
+                <layout name="pnlGridCanvas" left="0" top="0" width="1800" height="1400"/>
+                <event name="onResize">
+                    if sheet ~= nil and not state.isRefreshing and not state.resizeTimerPending then
+                        state.resizeTimerPending = true;
+                        setTimeout(function()
+                            state.resizeTimerPending = false;
+                            if sheet ~= nil and not state.isRefreshing then
+                                ensureGridPool();
+                                refreshGrid();
+                            end;
+                        end, 80);
+                    end;
+                </event>
+            </scrollBox>
+
+            <layout name="pnlColResizeOverlay" align="client" visible="false" hitTest="true" cursor="sizeWE">
+                <event name="onMouseMove">
+                    if state.resizingCol ~= nil then
+                        local colLeft = state.colLefts[state.resizingCol] or 0;
+                        local newW = math.max(40, math.min(420, event.x - colLeft));
+                        SpreadsheetStorage.setColWidth(sheet, state.resizingCol, newW, self);
+                        refreshGrid();
+                    end;
+                </event>
+                <event name="onMouseUp">
+                    state.resizingCol = nil;
+                    self.pnlColResizeOverlay.visible = false;
+                    focusKeySink();
+                </event>
+            </layout>
+        </layout>
+
+    </rectangle>
+
+    <event name="onNodeReady">
+        buildChromeOnce();
+        SpreadsheetStorage.load(sheet, false);
+        state.lastKnownNdbRev = tonumber(sheet and sheet.rev) or 0;
+        ensureGridPool();
+        refreshGrid();
+
+        if state.storageListener == nil and sheet ~= nil then
+            state.storageListener = function(sourceTag)
+                if sourceTag ~= self then
+                    ensureGridPool();
+                    refreshGrid();
+                end;
+            end;
+            SpreadsheetStorage.addListener(sheet, state.storageListener);
+        end;
+
+        if state.observer == nil and sheet ~= nil then
+            state.observer = NDB.newObserver(sheet);
+            state.observer.onChanged = function(node, attribute, oldValue)
+                if attribute == "rev" then
+                    local remoteRev = tonumber(sheet.rev) or 0;
+                    if remoteRev > state.lastKnownNdbRev then
+                        state.lastKnownNdbRev = remoteRev;
+                        SpreadsheetStorage.load(sheet, true);
+                        ensureGridPool();
+                        refreshGrid();
+                        setStatus("Atualizado da nuvem (rev " .. tostring(remoteRev) .. ")");
+                    end;
+                end;
+            end;
+        end;
+    </event>
+
+    <event name="onHide">
+        actionSaveCloud(true);
+        if state.storageListener ~= nil and sheet ~= nil then
+            SpreadsheetStorage.removeListener(sheet, state.storageListener);
+            state.storageListener = nil;
+        end;
+    </event>
+</form>

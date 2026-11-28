@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<module sdkVersion="3.7b">
+    <id>br.com.firecast.spreadsheet_sheet</id>
+    <version>1.0.0</version>
+    <info lang="pt-BR">
+        <name>Planilha Excel / CSV</name>
+        <description>Ficha em formato de planilha estilo Excel e Google Sheets, com multiplas abas, formulas, tema claro/escuro, cache local rapido no VHD, sincronizacao compactada na nuvem e importacao/exportacao de XLSX, XML, CSV e TSV.</description>
+        <author>tkplayer</author>
+        <site>https://portifolio.tarcisio.site</site>
+        <contact>https://github.com/tk4500</contact>
+    </info>
+</module>
